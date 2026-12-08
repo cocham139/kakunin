@@ -1,6 +1,7 @@
 .gate { max-width: 340px; margin: 20vh auto; padding: 24px; display: grid; gap: 12px; text-align: center; }
 .reader { max-width: 1400px; margin: 0 auto; padding: 12px 16px 40px; }
 .reader.dragging { outline: 3px dashed var(--primary); outline-offset: -6px; }
+.head-btns { display: flex; gap: 8px; flex-wrap: wrap; }
 .head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .hint { color: var(--muted); font-size: 14px; line-height: 1.6; }
 .hint strong { color: var(--warn); }

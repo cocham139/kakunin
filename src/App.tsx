@@ -2,9 +2,10 @@ import { useEffect, useRef, useState } from 'react';
 import { OcrError, checkPasscode, getPasscode, readSlipPhoto, readSlipText, setPasscode } from './slipClient';
 import { checkSlip, dayNightOf, emptyOcrSlip, toCsv, type OcrSlip, type SlipIssuer } from './slipOcr';
 import Outputs from './Outputs';
+import { clearAll, deleteFile, loadAll, putFile, saveMeta } from './store';
 
 // 伝票(写真・LINEの文字・手入力)を読み取り、確認・修正して、管制表用 / 一覧用の CSV・コピーで出す単体アプリ。
-// データは端末の画面の中だけ(保存しない)。ページを閉じると消える。
+// 途中経過は、この端末のブラウザの中に自動で残す(サーバーには送らない)。更新・閉じても続きから再開できる。
 
 type DraftSlip = OcrSlip & { uid: number };
 
@@ -88,6 +89,8 @@ function Reader({ onLogout }: { onLogout: () => void }) {
   const queue = useRef<Job[]>([]);
   const running = useRef(false);
   const nextId = useRef(1);
+  const [loaded, setLoaded] = useState(false); // 前回の続きを読み込み終わったか(終わるまでは保存しない)
+  const restored = useRef(false);
 
   const patch = (id: number, p: Partial<Item>) => setItems((cur) => cur.map((it) => (it.id === id ? { ...it, ...p } : it)));
   const patchSlip = (uid: number, p: Partial<DraftSlip>) =>
@@ -98,6 +101,7 @@ function Reader({ onLogout }: { onLogout: () => void }) {
       cur.filter((it) => it.id === id && it.url).forEach((it) => URL.revokeObjectURL(it.url));
       return cur.filter((it) => it.id !== id);
     });
+    void deleteFile(id).catch(() => undefined);
     queue.current = queue.current.filter((j) => j.id !== id);
   };
   const draft = (list: OcrSlip[]): DraftSlip[] => list.map((s) => ({ ...s, uid: nextId.current++ }));
@@ -162,6 +166,57 @@ function Reader({ onLogout }: { onLogout: () => void }) {
     void drain();
   };
 
+  // 開いたとき、前回の続きを読み込む。読み取りの途中だったものは、自動でもう一度順番待ちに入れる。
+  useEffect(() => {
+    if (restored.current) return;
+    restored.current = true;
+    loadAll<Omit<Item, 'url' | 'file'>>()
+      .then(({ items: saved, files }) => {
+        const list: Item[] = saved
+          .map((it) => ({ ...it, file: files.get(it.id), url: files.get(it.id) ? URL.createObjectURL(files.get(it.id)!) : '' }))
+          // 写真が見つからない読み取り前の項目は、読めないので外す
+          .filter((it) => it.kind !== 'photo' || it.file || it.status === 'done');
+        if (list.length > 0) {
+          nextId.current = Math.max(...list.map((it) => Math.max(it.id, ...it.slips.map((s) => s.uid))), 0) + 1;
+          setItems(list);
+          setSelectedId(list[0].id);
+          setNotice('前回の続きを開きました。');
+          list.forEach((it) => {
+            if (it.status === 'wait' || it.status === 'reading') {
+              const run = runFor(it);
+              if (run) {
+                patch(it.id, { status: 'wait' });
+                queue.current.push({ id: it.id, run });
+              } else patch(it.id, { status: 'error', error: '前回の途中で止まりました' });
+            }
+          });
+          if (queue.current.length > 0) void drain();
+        }
+      })
+      .catch(() => undefined)
+      .finally(() => setLoaded(true));
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 変更のたびに、少し待ってから保存する(文字入力のたびに書き込まないように)
+  useEffect(() => {
+    if (!loaded) return;
+    const t = setTimeout(() => {
+      saveMeta(items.map(({ url: _u, file: _f, ...rest }) => rest)).catch(() => setNotice('この端末への保存に失敗しました。更新すると途中経過が消えるかもしれません。'));
+    }, 400);
+    return () => clearTimeout(t);
+  }, [items, loaded]);
+
+  const resetAll = () => {
+    if (!window.confirm('入っている写真と、読み取り結果・修正内容を、すべて消して最初からにします。よろしいですか?')) return;
+    stop.current = true;
+    queue.current = [];
+    items.forEach((it) => it.url && URL.revokeObjectURL(it.url));
+    setItems([]);
+    setSelectedId(null);
+    setNotice('');
+    void clearAll().catch(() => undefined);
+  };
+
   const addFiles = (files: FileList | File[] | null) => {
     const all = [...(files ?? [])].filter((f) => f.type.startsWith('image/'));
     const list = all.slice(0, MAX_FILES_PER_ADD);
@@ -173,6 +228,7 @@ function Reader({ onLogout }: { onLogout: () => void }) {
     const added: Item[] = list.map((f) => ({ id: nextId.current++, kind: 'photo', fileName: f.name, url: URL.createObjectURL(f), file: f, status: 'wait', slips: [] }));
     setItems((cur) => [...cur, ...added]);
     setSelectedId((cur) => cur ?? added[0].id);
+    added.forEach((it, i) => void putFile(it.id, list[i]).catch(() => setNotice('この端末への保存に失敗しました(更新すると、この写真は消えます)。')));
     added.forEach((it, i) => queue.current.push({ id: it.id, run: () => readSlipPhoto(list[i]) }));
     void drain();
   };
@@ -277,10 +333,13 @@ function Reader({ onLogout }: { onLogout: () => void }) {
     >
       <header className="head">
         <h1>🧾 伝票読み取り</h1>
-        <button className="btn-secondary" onClick={onLogout}>合言葉を入れ直す</button>
+        <div className="head-btns">
+          {items.length > 0 && <button className="btn-secondary" onClick={resetAll}>🗑 全部消して最初から</button>}
+          <button className="btn-secondary" onClick={onLogout}>合言葉を入れ直す</button>
+        </div>
       </header>
       <p className="hint">
-        写真を入れる・文字を貼る・手で打つのどれでも、確認・修正して、管制表用や一覧のCSVにできます。結果はこの画面の中だけで、ページを閉じると消えます。
+        写真を入れる・文字を貼る・手で打つのどれでも、確認・修正して、管制表用や一覧のCSVにできます。途中経過はこの端末のブラウザに自動で残り、更新しても続きから再開できます(サーバーには送りません。共用のパソコンでは、使い終わったら「全部消して最初から」を押してください)。
         <strong> AI の読み取りは間違うことがあります。</strong>必ず写真と見比べて直してください(黄色の表示は要確認です)。
       </p>
       <div className="drop">
