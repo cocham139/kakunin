@@ -25,7 +25,9 @@ interface Job {
   run: () => Promise<OcrSlip[]>;
 }
 
-const GAP_MS = 3500; // 無料枠(1分20回)に収まる間隔
+const GAP_MS = 3100; // 読み取りを始める間隔(無料枠の1分20回に収まる)
+const CONCURRENCY = 3; // 同時に読み取る数(1枚ずつより速い。始める間隔は上のまま)
+const MAX_FILES_PER_ADD = 50; // 1回に入れられる写真の上限
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const ISSUER_LABEL: Record<SlipIssuer, string> = { GLS: 'GLS', SMC: 'SMC', other: 'それ以外(管制表に入れない)' };
 const KIND_LABEL = { photo: '写真', text: 'テキスト', manual: '手入力' } as const;
@@ -105,33 +107,41 @@ function Reader({ onLogout }: { onLogout: () => void }) {
     running.current = true;
     setBusy(true);
     stop.current = false;
-    let first = true;
-    while (queue.current.length > 0 && !stop.current) {
-      if (!first) await sleep(GAP_MS);
-      first = false;
-      const job = queue.current.shift();
-      if (!job) break;
-      patch(job.id, { status: 'reading' });
-      try {
-        patch(job.id, { status: 'done', slips: draft(await job.run()) });
-      } catch (e) {
-        const err = e instanceof OcrError ? e : new OcrError(e instanceof Error ? e.message : String(e));
-        patch(job.id, { status: 'error', error: err.message });
-        if (err.status === 401) {
-          onLogout(); // 合言葉が変わった・切れた
+    let nextStart = 0; // 次の読み取りを始めてよい時刻(始める間隔を空けて、無料枠を超えないようにする)
+    const worker = async () => {
+      while (queue.current.length > 0 && !stop.current) {
+        const job = queue.current.shift();
+        if (!job) break;
+        const startAt = Math.max(nextStart, Date.now());
+        nextStart = startAt + GAP_MS;
+        if (startAt > Date.now()) await sleep(startAt - Date.now());
+        if (stop.current) {
+          patch(job.id, { status: 'error', error: '中止しました' });
           break;
-        } else if (err.status === 403 || err.status === 404 || err.status === 405 || err.status === 500) {
-          setNotice(err.message);
-          stop.current = true; // 何度やっても通らない種類のエラー
-        } else if (err.status === 503) {
-          setNotice('AI（Gemini）が混み合っています。少し待ってから、残りを「🔄 もう一度読み取る」で入れてください。');
-          stop.current = true; // 続けても同じ混雑に当たるので止める
-        } else if (err.status === 429) {
-          setNotice('短時間に読み取りすぎました。1分ほど待ってから、残りを「もう一度読み取る」で入れてください。');
-          stop.current = true;
+        }
+        patch(job.id, { status: 'reading' });
+        try {
+          patch(job.id, { status: 'done', slips: draft(await job.run()) });
+        } catch (e) {
+          const err = e instanceof OcrError ? e : new OcrError(e instanceof Error ? e.message : String(e));
+          patch(job.id, { status: 'error', error: err.message });
+          if (err.status === 401) {
+            stop.current = true;
+            onLogout(); // 合言葉が変わった・切れた
+          } else if (err.status === 403 || err.status === 404 || err.status === 405 || err.status === 500) {
+            setNotice(err.message);
+            stop.current = true; // 何度やっても通らない種類のエラー
+          } else if (err.status === 503) {
+            setNotice('AI（Gemini）が混み合っています。少し待ってから、残りを「🔄 もう一度読み取る」で入れてください。');
+            stop.current = true; // 続けても同じ混雑に当たるので止める
+          } else if (err.status === 429) {
+            setNotice('短時間に読み取りすぎました。1分ほど待ってから、残りを「もう一度読み取る」で入れてください。');
+            stop.current = true;
+          }
         }
       }
-    }
+    };
+    await Promise.all(Array.from({ length: CONCURRENCY }, worker));
     queue.current.forEach((j) => patch(j.id, { status: 'error', error: '中止しました' }));
     queue.current = [];
     running.current = false;
@@ -152,12 +162,13 @@ function Reader({ onLogout }: { onLogout: () => void }) {
   };
 
   const addFiles = (files: FileList | File[] | null) => {
-    const list = [...(files ?? [])].filter((f) => f.type.startsWith('image/'));
+    const all = [...(files ?? [])].filter((f) => f.type.startsWith('image/'));
+    const list = all.slice(0, MAX_FILES_PER_ADD);
     if (list.length === 0) {
       if (files && files.length > 0) setNotice('画像ファイルだけ読み取れます。');
       return;
     }
-    setNotice('');
+    setNotice(all.length > list.length ? `一度に入れられるのは${MAX_FILES_PER_ADD}枚までです。先頭の${MAX_FILES_PER_ADD}枚だけ読み取ります。残りは、読み取りが終わってから入れてください。` : '');
     const added: Item[] = list.map((f) => ({ id: nextId.current++, kind: 'photo', fileName: f.name, url: URL.createObjectURL(f), file: f, status: 'wait', slips: [] }));
     setItems((cur) => [...cur, ...added]);
     setSelectedId((cur) => cur ?? added[0].id);
@@ -194,7 +205,7 @@ function Reader({ onLogout }: { onLogout: () => void }) {
         s.date, s.issuer, s.customer, s.work, s.place, w.task || s.duty, s.startTime, s.endTime, s.breakHours, s.actualHours, s.overtimeHours, s.slipNo, w.name, s.remarks,
       ]);
     });
-    const url = URL.createObjectURL(new Blob([toCsv([head, ...rows])], { type: 'text/csv;charset=utf-8' }));
+    const url = URL.createObjectURL(new Blob([toCsv(rows, head)], { type: 'text/csv;charset=utf-8' }));
     const a = document.createElement('a');
     a.href = url;
     a.download = `伝票一覧.csv`;
@@ -233,7 +244,7 @@ function Reader({ onLogout }: { onLogout: () => void }) {
         <strong> AI の読み取りは間違うことがあります。</strong>必ず写真と見比べて直してください(黄色の表示は要確認です)。
       </p>
       <div className="drop">
-        <div>📥 ここに伝票の写真をドラッグ＆ドロップ(何枚でも・あとから追加もできます)</div>
+        <div>📥 ここに伝票の写真をドラッグ＆ドロップ(1回に50枚まで・あとから追加もできます。読み取りは1分に約20枚)</div>
         <label className="btn-secondary file-btn">
           写真を選ぶ・撮る
           <input type="file" accept="image/*" multiple hidden onChange={(e) => { addFiles(e.target.files); e.target.value = ''; }} />

@@ -297,6 +297,6 @@ export function toTsv(rows: string[][]): string {
 const csvCell = (c: string) => (/[",\r\n]/.test(c) ? `"${c.replace(/"/g, '""')}"` : c);
 
 // ダウンロード用の CSV(Excel で文字化けしないよう先頭に BOM。見出しつき)。
-export function toCsv(rows: string[][]): string {
-  return '﻿' + [CONTROL_COLUMNS as readonly string[], ...rows].map((r) => r.map(csvCell).join(',')).join('\r\n') + '\r\n';
+export function toCsv(rows: string[][], header: readonly string[] = CONTROL_COLUMNS): string {
+  return '﻿' + [header, ...rows].map((r) => r.map(csvCell).join(',')).join('\r\n') + '\r\n';
 }
