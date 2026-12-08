@@ -1,0 +1,381 @@
+import { useEffect, useRef, useState } from 'react';
+import { OcrError, checkPasscode, getPasscode, readSlipPhoto, readSlipText, setPasscode } from './slipClient';
+import { checkSlip, dayNightOf, emptyOcrSlip, toCsv, type OcrSlip, type SlipIssuer } from './slipOcr';
+import Outputs from './Outputs';
+
+// 伝票(写真・LINEの文字・手入力)を読み取り、確認・修正して、管制表用 / 一覧用の CSV・コピーで出す単体アプリ。
+// データは端末の画面の中だけ(保存しない)。ページを閉じると消える。
+
+type DraftSlip = OcrSlip & { uid: number };
+
+interface Item {
+  id: number;
+  kind: 'photo' | 'text' | 'manual';
+  fileName: string;
+  url: string;
+  file?: File;
+  sourceText?: string;
+  status: 'wait' | 'reading' | 'done' | 'error';
+  error?: string;
+  slips: DraftSlip[];
+}
+
+interface Job {
+  id: number;
+  run: () => Promise<OcrSlip[]>;
+}
+
+const GAP_MS = 3500; // 無料枠(1分20回)に収まる間隔
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const ISSUER_LABEL: Record<SlipIssuer, string> = { GLS: 'GLS', SMC: 'SMC', other: 'それ以外(管制表に入れない)' };
+const KIND_LABEL = { photo: '写真', text: 'テキスト', manual: '手入力' } as const;
+
+function PasscodeGate({ onOk }: { onOk: () => void }) {
+  const [pass, setPass] = useState('');
+  const [msg, setMsg] = useState('');
+  const [busy, setBusy] = useState(false);
+  const submit = async () => {
+    setBusy(true);
+    setMsg('');
+    try {
+      const r = await checkPasscode(pass);
+      if (!r) setMsg('合言葉が違います。');
+      else {
+        setPasscode(pass);
+        onOk();
+      }
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : String(e));
+    }
+    setBusy(false);
+  };
+  return (
+    <div className="gate">
+      <h1>🧾 伝票読み取り</h1>
+      <p>合言葉を入れてください。</p>
+      <input type="password" value={pass} autoFocus onChange={(e) => setPass(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && pass) void submit(); }} />
+      <button className="btn-primary" disabled={!pass || busy} onClick={() => void submit()}>入る</button>
+      {msg && <div className="notice">⚠ {msg}</div>}
+    </div>
+  );
+}
+
+export default function App() {
+  const [authed, setAuthed] = useState(false);
+  const [checking, setChecking] = useState(true);
+  useEffect(() => {
+    const saved = getPasscode();
+    if (!saved) { setChecking(false); return; }
+    checkPasscode(saved).then((r) => setAuthed(Boolean(r)), () => setAuthed(false)).finally(() => setChecking(false));
+  }, []);
+  if (checking) return <div className="gate">確認中...</div>;
+  if (!authed) return <PasscodeGate onOk={() => setAuthed(true)} />;
+  return <Reader onLogout={() => { setPasscode(''); setAuthed(false); }} />;
+}
+
+function Reader({ onLogout }: { onLogout: () => void }) {
+  const [items, setItems] = useState<Item[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState('');
+  const [dragging, setDragging] = useState(false);
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [text, setText] = useState('');
+  const [manualIssuer, setManualIssuer] = useState<SlipIssuer>('GLS');
+  const stop = useRef(false);
+  const queue = useRef<Job[]>([]);
+  const running = useRef(false);
+  const nextId = useRef(1);
+
+  const patch = (id: number, p: Partial<Item>) => setItems((cur) => cur.map((it) => (it.id === id ? { ...it, ...p } : it)));
+  const patchSlip = (uid: number, p: Partial<DraftSlip>) =>
+    setItems((cur) => cur.map((it) => ({ ...it, slips: it.slips.map((s) => (s.uid === uid ? { ...s, ...p } : s)) })));
+  const removeSlip = (uid: number) => setItems((cur) => cur.map((it) => ({ ...it, slips: it.slips.filter((s) => s.uid !== uid) })));
+  const removeItem = (id: number) => {
+    setItems((cur) => {
+      cur.filter((it) => it.id === id && it.url).forEach((it) => URL.revokeObjectURL(it.url));
+      return cur.filter((it) => it.id !== id);
+    });
+    queue.current = queue.current.filter((j) => j.id !== id);
+  };
+  const draft = (list: OcrSlip[]): DraftSlip[] => list.map((s) => ({ ...s, uid: nextId.current++ }));
+
+  // 読み取りの順番待ち。途中で追加されても、そのまま続けて読む。
+  const drain = async () => {
+    if (running.current) return;
+    running.current = true;
+    setBusy(true);
+    stop.current = false;
+    let first = true;
+    while (queue.current.length > 0 && !stop.current) {
+      if (!first) await sleep(GAP_MS);
+      first = false;
+      const job = queue.current.shift();
+      if (!job) break;
+      patch(job.id, { status: 'reading' });
+      try {
+        patch(job.id, { status: 'done', slips: draft(await job.run()) });
+      } catch (e) {
+        const err = e instanceof OcrError ? e : new OcrError(e instanceof Error ? e.message : String(e));
+        patch(job.id, { status: 'error', error: err.message });
+        if (err.status === 401) {
+          onLogout(); // 合言葉が変わった・切れた
+          break;
+        } else if (err.status === 403 || err.status === 404 || err.status === 405 || err.status === 500) {
+          setNotice(err.message);
+          stop.current = true; // 何度やっても通らない種類のエラー
+        } else if (err.status === 429) {
+          setNotice('短時間に読み取りすぎました。1分ほど待ってから、残りを「もう一度読み取る」で入れてください。');
+          stop.current = true;
+        }
+      }
+    }
+    queue.current.forEach((j) => patch(j.id, { status: 'error', error: '中止しました' }));
+    queue.current = [];
+    running.current = false;
+    setBusy(false);
+  };
+
+  const runFor = (it: Item) =>
+    it.kind === 'photo' && it.file ? () => readSlipPhoto(it.file!) : it.kind === 'text' && it.sourceText ? () => readSlipText(it.sourceText!) : null;
+
+  // 読み取りに失敗した項目を、もう一度順番待ちに入れる(写真もテキストも入れ直さなくてよい)
+  const retry = (it: Item) => {
+    const run = runFor(it);
+    if (!run) return;
+    setNotice('');
+    patch(it.id, { status: 'wait', error: undefined, slips: [] });
+    queue.current.push({ id: it.id, run });
+    void drain();
+  };
+
+  const addFiles = (files: FileList | File[] | null) => {
+    const list = [...(files ?? [])].filter((f) => f.type.startsWith('image/'));
+    if (list.length === 0) {
+      if (files && files.length > 0) setNotice('画像ファイルだけ読み取れます。');
+      return;
+    }
+    setNotice('');
+    const added: Item[] = list.map((f) => ({ id: nextId.current++, kind: 'photo', fileName: f.name, url: URL.createObjectURL(f), file: f, status: 'wait', slips: [] }));
+    setItems((cur) => [...cur, ...added]);
+    setSelectedId((cur) => cur ?? added[0].id);
+    added.forEach((it, i) => queue.current.push({ id: it.id, run: () => readSlipPhoto(list[i]) }));
+    void drain();
+  };
+
+  const addText = () => {
+    const t = text.trim();
+    if (!t) return;
+    const it: Item = { id: nextId.current++, kind: 'text', fileName: t.slice(0, 20).replace(/\s+/g, ' '), url: '', sourceText: t, status: 'wait', slips: [] };
+    setItems((cur) => [...cur, it]);
+    setText('');
+    setNotice('');
+    queue.current.push({ id: it.id, run: () => readSlipText(t) });
+    void drain();
+  };
+
+  const addManual = () => {
+    const it: Item = { id: nextId.current++, kind: 'manual', fileName: '手入力', url: '', status: 'done', slips: draft([emptyOcrSlip(manualIssuer)]) };
+    setItems((cur) => [...cur, it]);
+    setSelectedId(it.id);
+  };
+
+  const allSlips = items.flatMap((it) => it.slips);
+  const selected = items.find((it) => it.id === selectedId) ?? null;
+
+  // 一覧形式の CSV(1行=1人。管制表用とは別に、控えとして残す用)
+  const downloadAll = () => {
+    const head = ['日付', '発行元', '元請(お客様)', '工事名', '場所', '業務内容', '開始', '終了', '休憩h', '実働h', '残業h', '伝票No.', '作業員', '備考'];
+    const rows = allSlips.flatMap((s) => {
+      const names = s.workers.filter((w) => w.name.trim());
+      return (names.length ? names : [{ name: '', task: '' }]).map((w) => [
+        s.date, s.issuer, s.customer, s.work, s.place, w.task || s.duty, s.startTime, s.endTime, s.breakHours, s.actualHours, s.overtimeHours, s.slipNo, w.name, s.remarks,
+      ]);
+    });
+    const url = URL.createObjectURL(new Blob([toCsv([head, ...rows])], { type: 'text/csv;charset=utf-8' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `伝票一覧.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  // 名簿・元請の登録がないので、「名簿にありません」「登録済みの元請にありません」の警告は出さない
+  const warningsOf = (s: OcrSlip) => checkSlip(s, [], []).filter((w) => !(w.field === 'worker' && w.message.includes('名簿にありません')));
+
+  const onListScroll = (e: React.UIEvent<HTMLDivElement>) => {
+    const box = e.currentTarget;
+    const top = box.getBoundingClientRect().top;
+    for (const el of box.querySelectorAll<HTMLElement>('[data-item-id]')) {
+      if (el.getBoundingClientRect().bottom > top + 80) {
+        const id = Number(el.dataset.itemId);
+        setSelectedId((cur) => (cur === id ? cur : id));
+        break;
+      }
+    }
+  };
+
+  return (
+    <div
+      className={`reader${dragging ? ' dragging' : ''}`}
+      onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
+      onDragLeave={(e) => { if (e.currentTarget === e.target) setDragging(false); }}
+      onDrop={(e) => { e.preventDefault(); setDragging(false); addFiles(e.dataTransfer.files); }}
+    >
+      <header className="head">
+        <h1>🧾 伝票読み取り</h1>
+        <button className="btn-secondary" onClick={onLogout}>合言葉を入れ直す</button>
+      </header>
+      <p className="hint">
+        写真を入れる・文字を貼る・手で打つのどれでも、確認・修正して、管制表用や一覧のCSVにできます。結果はこの画面の中だけで、ページを閉じると消えます。
+        <strong> AI の読み取りは間違うことがあります。</strong>必ず写真と見比べて直してください(黄色の表示は要確認です)。
+      </p>
+      <div className="drop">
+        <div>📥 ここに伝票の写真をドラッグ＆ドロップ(何枚でも・あとから追加もできます)</div>
+        <label className="btn-secondary file-btn">
+          写真を選ぶ・撮る
+          <input type="file" accept="image/*" multiple hidden onChange={(e) => { addFiles(e.target.files); e.target.value = ''; }} />
+        </label>
+        <select value={manualIssuer} onChange={(e) => setManualIssuer(e.target.value as SlipIssuer)} aria-label="手入力の発行元">
+          <option value="GLS">GLS</option>
+          <option value="SMC">SMC</option>
+        </select>
+        <button className="btn-secondary" onClick={addManual}>＋ 手入力で行を追加</button>
+        {busy && <button className="btn-secondary" onClick={() => { stop.current = true; }}>読み取りを止める</button>}
+      </div>
+      <details className="text-box">
+        <summary>✍ LINE などの文字の報告から読み取る</summary>
+        <textarea rows={4} value={text} placeholder="届いた報告の文字を貼り付けてください" onChange={(e) => setText(e.target.value)} />
+        <button className="btn-primary" disabled={!text.trim()} onClick={addText}>テキストから読み取る</button>
+      </details>
+      {notice && <div className="notice">⚠ {notice}</div>}
+
+      <div className="main">
+        <div className="preview">
+          {selected?.kind === 'photo' ? <img src={selected.url} alt={selected.fileName} /> : selected?.kind === 'text' ? (
+            <pre>{selected.sourceText}</pre>
+          ) : (
+            <div className="empty">{items.length === 0 ? '写真を入れると、ここに大きく表示されます。' : '右の一覧で伝票を選ぶと、ここに表示されます。'}</div>
+          )}
+        </div>
+        <div className="list" onScroll={onListScroll}>
+          {items.map((it) => (
+            <div key={it.id} data-item-id={it.id} className={`item${it.id === selectedId ? ' selected' : ''}`} onClick={() => setSelectedId(it.id)}>
+              <div className="title">
+                【{KIND_LABEL[it.kind]}】{it.fileName}{' '}
+                {it.status === 'wait' && '(待機中)'}
+                {it.status === 'reading' && '(読み取り中…)'}
+                {it.status === 'error' && <span className="warn">⚠ {it.error}</span>}
+                {it.status === 'error' && runFor(it) && (
+                  <button type="button" className="btn-secondary" onClick={(e) => { e.stopPropagation(); retry(it); }}>🔄 もう一度読み取る</button>
+                )}
+                {it.status === 'done' && it.slips.length === 0 && '(伝票が見つかりませんでした)'}
+                <button type="button" className="btn-icon" title="この項目を除く" onClick={(e) => { e.stopPropagation(); removeItem(it.id); }}>×</button>
+              </div>
+              {it.slips.map((s) => {
+                const warnings = warningsOf(s);
+                const bad = (f: string) => (warnings.some((w) => w.field === f) ? ' bad' : '');
+                const set = (p: Partial<DraftSlip>) => patchSlip(s.uid, p);
+                return (
+                  <fieldset key={s.uid} className={`slip${s.issuer === 'other' ? ' other' : ''}`}>
+                    <div className="row">
+                      <label className="field small">
+                        <span>発行元</span>
+                        <select className={bad('issuer')} value={s.issuer} onChange={(e) => set({ issuer: e.target.value as SlipIssuer })}>
+                          {(Object.keys(ISSUER_LABEL) as SlipIssuer[]).map((k) => <option key={k} value={k}>{ISSUER_LABEL[k]}</option>)}
+                        </select>
+                      </label>
+                      <label className="field small">
+                        <span>日付</span>
+                        <input className={bad('date')} type="date" value={s.date} onChange={(e) => set({ date: e.target.value })} />
+                      </label>
+                      <label className="field">
+                        <span>お客様名(契約先・元請)</span>
+                        <input className={bad('customer')} value={s.customer} onChange={(e) => set({ customer: e.target.value })} />
+                      </label>
+                    </div>
+                    <label className="field">
+                      <span>工事名・件名</span>
+                      <input value={s.work} onChange={(e) => set({ work: e.target.value })} />
+                    </label>
+                    <div className="row">
+                      <label className="field">
+                        <span>場所</span>
+                        <input value={s.place} onChange={(e) => set({ place: e.target.value })} />
+                      </label>
+                      <label className="field">
+                        <span>業務内容(規制・保安など)</span>
+                        <input value={s.duty} onChange={(e) => set({ duty: e.target.value })} />
+                      </label>
+                    </div>
+                    <div className="row">
+                      <label className="field small">
+                        <span>開始</span>
+                        <input className={bad('time') + bad('hours')} type="time" value={s.startTime} onChange={(e) => set({ startTime: e.target.value })} />
+                      </label>
+                      <label className="field small">
+                        <span>終了</span>
+                        <input className={bad('hours')} type="time" value={s.endTime} onChange={(e) => set({ endTime: e.target.value })} />
+                      </label>
+                      <label className="field small">
+                        <span>休憩(h)</span>
+                        <input className={bad('hours')} value={s.breakHours} onChange={(e) => set({ breakHours: e.target.value })} />
+                      </label>
+                      <label className="field small">
+                        <span>実働(h)</span>
+                        <input className={bad('hours')} value={s.actualHours} onChange={(e) => set({ actualHours: e.target.value })} />
+                      </label>
+                      <label className="field small">
+                        <span>残業(h)</span>
+                        <input value={s.overtimeHours} onChange={(e) => set({ overtimeHours: e.target.value })} />
+                      </label>
+                      <label className="field small">
+                        <span>伝票No.</span>
+                        <input value={s.slipNo} onChange={(e) => set({ slipNo: e.target.value })} />
+                      </label>
+                      <span className="daynight">昼夜: {dayNightOf(s.startTime)}</span>
+                    </div>
+                    <div className="workers">
+                      <span>作業員(名前 / 作業内容)</span>
+                      {s.workers.map((w, wi) => (
+                        <div key={wi} className="row">
+                          <input value={w.name} onChange={(e) => set({ workers: s.workers.map((x, j) => (j === wi ? { ...x, name: e.target.value } : x)) })} />
+                          <input value={w.task} placeholder={s.duty} onChange={(e) => set({ workers: s.workers.map((x, j) => (j === wi ? { ...x, task: e.target.value } : x)) })} />
+                          <button type="button" className="btn-icon" title="この行を消す" onClick={() => set({ workers: s.workers.filter((_, j) => j !== wi) })}>×</button>
+                        </div>
+                      ))}
+                      <button type="button" className="btn-secondary" onClick={() => set({ workers: [...s.workers, { name: '', task: '' }] })}>+ 作業員を追加</button>
+                    </div>
+                    <label className="field">
+                      <span>備考</span>
+                      <input value={s.remarks} onChange={(e) => set({ remarks: e.target.value })} />
+                    </label>
+                    {warnings.length > 0 && (
+                      <ul className="warnings">
+                        {warnings.map((w, i) => <li key={i}>⚠ {w.message}</li>)}
+                      </ul>
+                    )}
+                    <div className="actions">
+                      <button type="button" className="btn-secondary" onClick={() => removeSlip(s.uid)}>この伝票を除く</button>
+                    </div>
+                  </fieldset>
+                );
+              })}
+            </div>
+          ))}
+          {items.length === 0 && <div className="empty">まだ何も入っていません。上のドロップ欄に写真を入れるか、「＋ 手入力で行を追加」を押してください。</div>}
+        </div>
+      </div>
+
+      {allSlips.length > 0 && (
+        <footer className="foot">
+          <div className="out">
+            <strong>一覧(控え用)</strong>
+            <span>伝票 {allSlips.length}枚</span>
+            <button className="btn-primary" onClick={downloadAll}>一覧CSVを保存</button>
+          </div>
+          <Outputs slips={allSlips} unsetLabel="GLS・SMC 以外の" />
+        </footer>
+      )}
+    </div>
+  );
+}
