@@ -54,7 +54,7 @@ function PasscodeGate({ onOk }: { onOk: () => void }) {
   };
   return (
     <div className="gate">
-      <h1>🧾 伝票読み取り</h1>
+      <h1>KAKUNIN</h1>
       <p>合言葉を入れてください。</p>
       <input type="password" value={pass} autoFocus onChange={(e) => setPass(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && pass) void submit(); }} />
       <button className="btn-primary" disabled={!pass || busy} onClick={() => void submit()}>入る</button>
@@ -332,7 +332,7 @@ function Reader({ onLogout }: { onLogout: () => void }) {
       onDrop={(e) => { e.preventDefault(); setDragging(false); addFiles(e.dataTransfer.files); }}
     >
       <header className="head">
-        <h1>🧾 伝票読み取り</h1>
+        <h1>KAKUNIN</h1>
         <div className="head-btns">
           {items.length > 0 && <button className="btn-secondary" onClick={resetAll}>🗑 全部消して最初から</button>}
           <button className="btn-secondary" onClick={onLogout}>合言葉を入れ直す</button>

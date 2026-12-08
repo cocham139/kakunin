@@ -1,8 +1,8 @@
 {
-  // 伝票読み取りアプリ(単体)の設定。公開は未実施。
+  // KAKUNIN(伝票読み取りアプリ・単体)の設定。公開は未実施。
   // 秘密(wrangler secret put): GEMINI_API_KEY(Gemini のキー)、APP_PASSCODE(使う人に伝える合言葉)
   // ローカルの wrangler dev では .dev.vars に同じ名前で書く(.dev.vars.example を参照)。
-  "name": "slip-reader-app",
+  "name": "kakunin",
   "main": "worker/index.ts",
   "compatibility_date": "2026-10-01",
   "preview_urls": false,
