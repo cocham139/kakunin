@@ -1,0 +1,86 @@
+<!doctype html><html lang="ja"><meta charset="utf-8"><title>KAKUNIN 取扱説明書</title>
+<style>
+@page{size:A4;margin:0}
+*{box-sizing:border-box}
+body{margin:0;font-family:"Hiragino Sans","Hiragino Kaku Gothic ProN","Yu Gothic",sans-serif;color:#222;font-size:13.5px;line-height:1.65}
+.page{width:210mm;height:297mm;padding:11mm 13mm;page-break-after:always;overflow:hidden;position:relative;background:#fff}
+.page:last-child{page-break-after:auto}
+header{display:flex;align-items:center;gap:10px;border-bottom:4px solid #1a73e8;padding-bottom:6px;margin-bottom:10px}
+header h1{margin:0;font-size:24px}header .sub{color:#555;font-size:13px}
+header .pg{margin-left:auto;color:#1a73e8;font-weight:700}
+h2{margin:12px 0 6px;font-size:18px;background:#e8f0fe;border-left:8px solid #1a73e8;padding:4px 10px}
+.step{display:flex;gap:12px;align-items:flex-start;margin:6px 0}
+.num{flex:0 0 34px;height:34px;border-radius:50%;background:#1a73e8;color:#fff;font-weight:700;font-size:19px;display:flex;align-items:center;justify-content:center;margin-top:2px}
+.step .t{flex:1}.step b{font-size:15px}
+.shot{border:2px solid #bbb;border-radius:6px;display:block}
+.cols{display:flex;gap:12px;align-items:flex-start}.cols>*{flex:1}
+.note{background:#fff4d6;border:2px solid #f0b400;border-radius:8px;padding:6px 10px;margin:8px 0}
+.ok{background:#e6f4ea;border:2px solid #34a853;border-radius:8px;padding:6px 10px;margin:8px 0}
+.url{font-size:17px;font-weight:700;color:#1a73e8;background:#f1f3f4;border-radius:6px;padding:3px 10px;display:inline-block}
+.btn{display:inline-block;border:2px solid #888;border-radius:6px;padding:0 8px;background:#fff;font-weight:700;font-size:13px}
+.hl{background:#fff4d6;padding:0 4px;border-radius:3px}
+table{border-collapse:collapse;width:100%}td,th{border:1.5px solid #bbb;padding:3px 8px;text-align:left;vertical-align:top}th{background:#f1f3f4}
+svg{flex:none}
+.flow{display:flex;align-items:center;gap:6px;justify-content:center;margin:6px 0}
+.flow div{background:#e8f0fe;border-radius:10px;padding:6px 10px;text-align:center;font-weight:700;font-size:13px}.flow span{font-size:22px;color:#1a73e8}
+</style>
+
+<!-- ===== 1枚目 ===== -->
+<section class="page">
+<header><svg width="46" height="46" viewBox="0 0 46 46"><rect width="46" height="46" rx="10" fill="#1a73e8"/><path d="M12 24l8 8 14-16" stroke="#fff" stroke-width="5" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+<div><h1>KAKUNIN(カクニン)かんたん取扱説明書</h1><div class="sub">伝票の写真を読み取って、表にまとめるアプリです</div></div><div class="pg">1/3</div></header>
+
+<h2>このアプリでできること</h2>
+<div class="flow"><div>📷<br>伝票の<br>写真を入れる</div><span>▶</span><div>🤖<br>AI が<br>文字を読む</div><span>▶</span><div>✏️<br>目で見て<br>間違いを直す</div><span>▶</span><div>📋<br>管制表に<br>貼り付け</div></div>
+<div class="note">⚠ <b>AI は読み間違えることがあります。</b>かならず、写真と見比べて確かめてください。</div>
+
+<h2>はじめかた</h2>
+<div class="step"><div class="num">1</div><div class="t"><b>アプリを開く</b><br>インターネットの画面(Chrome など)の上の入力欄に、次の住所を入れて Enter を押します。<br><span class="url">https://kakunin.cocham139.workers.dev</span><br>よく使うので、「ブックマーク(お気に入り)」に入れておくと便利です。</div></div>
+<div class="step"><div class="num">2</div><div class="t"><b>合言葉を入れる</b><br>渡された「合言葉」を入れて、<span class="btn">入る</span> を押します。<br>入力した文字は ●(黒丸)で隠れます。間違えたら、もう一度入れ直してください。</div>
+<img class="shot" src="img/gate.png" style="width:300px"></div>
+<div class="step"><div class="num">3</div><div class="t"><b>伝票の写真を入れる</b><br>次のどちらかです。<br>・<b>写真ファイルをドラッグ</b>:写真を、点線の枠の中へマウスで引っぱって離します。<br>・<b><span class="btn">写真を選ぶ・撮る</span> を押す</b>:パソコンの中の写真を選びます(スマホなら、その場で撮れます)。<br>一度にたくさん入れても大丈夫です(<b>1回に50枚まで</b>)。</div></div>
+<img class="shot" src="img/top.png" style="width:100%;height:215px;object-fit:cover;object-position:top">
+<div class="ok">✅ 写真を入れると、自動で読み取りが始まります。<b>1分に約20枚</b>のペースです。終わるまで、そのまま待ちます。</div>
+</section>
+
+<!-- ===== 2枚目 ===== -->
+<section class="page">
+<header><svg width="46" height="46" viewBox="0 0 46 46"><rect width="46" height="46" rx="10" fill="#1a73e8"/><path d="M12 24l8 8 14-16" stroke="#fff" stroke-width="5" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+<div><h1>KAKUNIN かんたん取扱説明書</h1><div class="sub">読み取ったあと:確認する → 直す → 出す</div></div><div class="pg">2/3</div></header>
+
+<h2>読み取り結果を、写真と見比べる</h2>
+<div class="step"><div class="num">4</div><div class="t"><b>左が写真、右が読み取った文字</b><br>左の写真と、右の文字(日付・お客様名・時間・名前)を見比べます。<br>写真が小さいときは、<span class="btn">🔍 別ウィンドウで拡大</span> を押すと、大きく見られます。<br>右の一覧を下にスクロールすると、左の写真も、いまの伝票に合わせて切り替わります。</div></div>
+<img class="shot" src="img/read.png" style="width:100%;height:150px;object-fit:cover;object-position:bottom">
+
+<div class="step"><div class="num">5</div><div class="t"><b>黄色い欄は「要確認」</b><br>読み取れなかった、または怪しいところは、<span class="hl">黄色</span>になります。写真を見て、その欄をクリックして、正しい文字を打ち直します。<br>直したら、黄色は消えます。</div>
+<img class="shot" src="img/warn.png" style="width:215px"></div>
+<div class="note">📝 <b>直しかた</b>:欄をクリック → 文字を消して打つだけです。「作業員」の名前を足したいときは <span class="btn">＋ 作業員を追加</span>、いらない伝票は <span class="btn">この伝票を除く</span> を押します。<br>写真がなくても、<span class="btn">＋ 手入力で行を追加</span> で、自分で打ち込めます。</div>
+
+<h2>管制表に出す</h2>
+<div class="step"><div class="num">6</div><div class="t"><b>画面の一番下に、出力の欄があります</b><br>・<span class="btn">貼り付け用にコピー</span>:押したあと、管制表(Excel)の「契約先」列の一番上のマスを選んで、<b>Ctrl + V</b>(Mac は ⌘ + V)で貼り付けます。<br>・<span class="btn">CSVを保存</span>:ファイルとして保存します(Excel で開けます)。<br>GLS と SMC は、別々に出ます。日付が複数あるときは、日ごとに分けて貼ってください。</div></div>
+<img class="shot" src="img/out.png" style="width:100%;">
+</section>
+
+<!-- ===== 3枚目 ===== -->
+<section class="page">
+<header><svg width="46" height="46" viewBox="0 0 46 46"><rect width="46" height="46" rx="10" fill="#1a73e8"/><path d="M12 24l8 8 14-16" stroke="#fff" stroke-width="5" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+<div><h1>KAKUNIN かんたん取扱説明書</h1><div class="sub">過去の記録を探す・困ったとき</div></div><div class="pg">3/3</div></header>
+
+<h2>前に読み取った伝票を探す(記録の検索)</h2>
+<div class="step"><div class="num">7</div><div class="t">読み取った伝票は、<b>自動でこのパソコンの中に残ります</b>。画面の右上の <span class="btn">📚 記録を検索</span> を押します。<br>探したい条件を入れると、その場で絞り込まれます。<br>・<b>日付</b>:「から」「まで」を選びます。1か月分なら「月でまとめて」が便利です。<br>・<b>元請</b>:お客様名の一部(例:「ABC」)<br>・<b>隊員</b>:名前の一部(例:「佐藤」)<br>表の見出し(日付・元請・隊員)を押すと、並べ替えられます。<br><span class="btn">この結果をCSVで保存</span> で、Excel 用のファイルにもできます。<br>元の作業の画面に戻るには <span class="btn">← 作業に戻る</span> を押します。</div></div>
+<img class="shot" src="img/history.png" style="width:88%;">
+<div class="note">💡 <b>記録は、そのパソコンの、そのブラウザの中だけ</b>にあります。ほかの人や別のパソコンとは<b>共有されません</b>。ブラウザの履歴やデータを消すと、記録も消えます。月末に <b>一覧CSV</b> を保存しておくと安心です。</div>
+
+<h2>困ったとき</h2>
+<table>
+<tr><th style="width:36%">こうなったら</th><th>こうします</th></tr>
+<tr><td>「合言葉が違います」と出る</td><td>入れ直します。大文字・小文字、全角・半角に注意します。分からなければ、合言葉を渡した担当の人に聞いてください。</td></tr>
+<tr><td>「AI が混み合っています」「短時間に読み取りすぎ」と出る</td><td>1〜2分待ってから、失敗した伝票の <span class="btn">🔄 もう一度読み取る</span> を押します。写真を入れ直す必要はありません。</td></tr>
+<tr><td>途中で画面を閉じてしまった</td><td>もう一度アプリを開けば、<b>続きから</b>再開できます(自動で保存されています)。</td></tr>
+<tr><td>最初からやり直したい</td><td><span class="btn">🗑 全部消して最初から</span> を押します。<b>いまの作業だけ</b>が消えます(検索用の記録は残ります)。</td></tr>
+<tr><td>「伝票が見つかりませんでした」と出る</td><td>写真がぼやけている、暗い、斜めのときがあります。明るい場所で、まっすぐ撮り直してください。</td></tr>
+</table>
+<div class="note" style="margin-top:10px">🔒 <b>共用のパソコンで使ったとき</b>は、終わったあとに <span class="btn">🗑 全部消して最初から</span> と、検索画面の「記録をすべて消す」を押してください。次に使う人に、伝票の内容が見えてしまうのを防げます。</div>
+<div class="ok" style="text-align:center">ご不明な点は、このアプリを渡した担当の人まで</div>
+</section>
+</html>
