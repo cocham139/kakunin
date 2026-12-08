@@ -14,6 +14,7 @@
 .main { display: grid; grid-template-columns: minmax(280px, 40%) 1fr; gap: 12px; margin-top: 12px; align-items: start; }
 .preview { position: sticky; top: 8px; max-height: calc(100dvh - 16px); overflow: auto; background: #222; border-radius: 8px; min-height: 160px; }
 .preview img { display: block; width: 100%; }
+.preview .bar { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 10px; font-size: 13px; color: #fff; word-break: break-all; }
 .preview pre { margin: 0; padding: 12px; color: #fff; white-space: pre-wrap; }
 .preview .empty { color: #bbb; }
 .item { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 10px; margin-bottom: 10px; }

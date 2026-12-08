@@ -83,6 +83,7 @@ function Reader({ onLogout }: { onLogout: () => void }) {
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [text, setText] = useState('');
   const [manualIssuer, setManualIssuer] = useState<SlipIssuer>('GLS');
+  const zoomWin = useRef<Window | null>(null);
   const stop = useRef(false);
   const queue = useRef<Job[]>([]);
   const running = useRef(false);
@@ -216,17 +217,56 @@ function Reader({ onLogout }: { onLogout: () => void }) {
   // 名簿・元請の登録がないので、「名簿にありません」「登録済みの元請にありません」の警告は出さない
   const warningsOf = (s: OcrSlip) => checkSlip(s, [], []).filter((w) => !(w.field === 'worker' && w.message.includes('名簿にありません')));
 
-  const onListScroll = (e: React.UIEvent<HTMLDivElement>) => {
-    const box = e.currentTarget;
-    const top = box.getBoundingClientRect().top;
-    for (const el of box.querySelectorAll<HTMLElement>('[data-item-id]')) {
-      if (el.getBoundingClientRect().bottom > top + 80) {
-        const id = Number(el.dataset.itemId);
-        setSelectedId((cur) => (cur === id ? cur : id));
-        break;
+  // ページをスクロールして次の伝票に移ったら、左の写真も、いま見ている伝票に合わせる。
+  useEffect(() => {
+    const onScroll = () => {
+      for (const el of document.querySelectorAll<HTMLElement>('[data-item-id]')) {
+        if (el.getBoundingClientRect().bottom > 120) {
+          const id = Number(el.dataset.itemId);
+          setSelectedId((cur) => (cur === id ? cur : id));
+          break;
+        }
       }
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
+  // 別ウィンドウの拡大表示を、いま選んでいる伝票に合わせる(開いているあいだ、切り替えに追従する)。
+  const paintZoom = () => {
+    const w = zoomWin.current;
+    if (!w || w.closed) return;
+    const d = w.document;
+    d.title = selected ? `拡大: ${selected.fileName}` : '拡大';
+    d.body.style.cssText = 'margin:0;background:#222;';
+    d.body.textContent = '';
+    if (selected?.kind === 'photo') {
+      const img = d.createElement('img');
+      img.src = selected.url;
+      img.style.cssText = 'display:block;max-width:none;width:100%;';
+      img.title = 'クリックで幅いっぱい/原寸を切り替え';
+      img.onclick = () => { img.style.width = img.style.width === '100%' ? 'auto' : '100%'; };
+      d.body.appendChild(img);
+    } else if (selected?.kind === 'text') {
+      const pre = d.createElement('pre');
+      pre.style.cssText = 'margin:0;padding:16px;color:#fff;white-space:pre-wrap;font-size:18px;';
+      pre.textContent = selected.sourceText ?? '';
+      d.body.appendChild(pre);
     }
   };
+  const openZoom = () => {
+    if (!zoomWin.current || zoomWin.current.closed) {
+      zoomWin.current = window.open('', 'slip-reader-zoom', 'width=1000,height=900,resizable=yes,scrollbars=yes');
+      if (!zoomWin.current) {
+        setNotice('別ウィンドウを開けませんでした。ブラウザのポップアップを許可してください。');
+        return;
+      }
+    }
+    paintZoom();
+    zoomWin.current.focus();
+  };
+  useEffect(paintZoom); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => { zoomWin.current?.close(); }, []);
 
   return (
     <div
@@ -265,13 +305,21 @@ function Reader({ onLogout }: { onLogout: () => void }) {
 
       <div className="main">
         <div className="preview">
-          {selected?.kind === 'photo' ? <img src={selected.url} alt={selected.fileName} /> : selected?.kind === 'text' ? (
+          {selected?.kind === 'photo' ? (
+            <>
+              <div className="bar">
+                <span>{selected.fileName}</span>
+                <button className="btn-secondary" onClick={openZoom}>🔍 別ウィンドウで拡大</button>
+              </div>
+              <img src={selected.url} alt={selected.fileName} />
+            </>
+          ) : selected?.kind === 'text' ? (
             <pre>{selected.sourceText}</pre>
           ) : (
             <div className="empty">{items.length === 0 ? '写真を入れると、ここに大きく表示されます。' : '右の一覧で伝票を選ぶと、ここに表示されます。'}</div>
           )}
         </div>
-        <div className="list" onScroll={onListScroll}>
+        <div className="list">
           {items.map((it) => (
             <div key={it.id} data-item-id={it.id} className={`item${it.id === selectedId ? ' selected' : ''}`} onClick={() => setSelectedId(it.id)}>
               <div className="title">
