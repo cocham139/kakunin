@@ -123,6 +123,9 @@ function Reader({ onLogout }: { onLogout: () => void }) {
         } else if (err.status === 403 || err.status === 404 || err.status === 405 || err.status === 500) {
           setNotice(err.message);
           stop.current = true; // 何度やっても通らない種類のエラー
+        } else if (err.status === 503) {
+          setNotice('AI（Gemini）が混み合っています。少し待ってから、残りを「🔄 もう一度読み取る」で入れてください。');
+          stop.current = true; // 続けても同じ混雑に当たるので止める
         } else if (err.status === 429) {
           setNotice('短時間に読み取りすぎました。1分ほど待ってから、残りを「もう一度読み取る」で入れてください。');
           stop.current = true;

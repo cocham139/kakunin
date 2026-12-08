@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { checkPasscode, handleApi } from './index';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { BUSY_RETRY, MODELS, checkPasscode, handleApi } from './index';
 
 const req = (path: string, pass?: string, body?: unknown) =>
   new Request(`http://x${path}`, { method: 'POST', headers: { ...(pass !== undefined ? { 'x-passcode': pass } : {}), 'content-type': 'application/json' }, body: JSON.stringify(body ?? {}) });
@@ -27,5 +27,28 @@ describe('handleApi', () => {
   });
   it('知らない道は404', async () => {
     expect((await handleApi(req('/api/zzz', 'abc'), env)).status).toBe(404);
+  });
+});
+
+describe('Gemini の混雑(503)', () => {
+  const env = { APP_PASSCODE: 'abc', GEMINI_API_KEY: 'k' };
+  const body = { prompt: 'p' };
+  afterEach(() => vi.restoreAllMocks());
+  it('全モデルが503でも、もう一巡して成功すれば結果を返す', async () => {
+    BUSY_RETRY.waitMs = 0;
+    const spy = vi.spyOn(globalThis, 'fetch');
+    spy.mockResolvedValueOnce(new Response('', { status: 503 }));
+    spy.mockResolvedValueOnce(new Response('', { status: 503 }));
+    spy.mockResolvedValueOnce(new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: '{"a":1}' }] } }] }), { status: 200 }));
+    const res = await handleApi(req('/api/gemini', 'abc', body), env);
+    expect(await res.json()).toEqual({ text: '{"a":1}' });
+    expect(String(spy.mock.calls[2][0])).toContain(`models/${MODELS[0]}:`);
+  });
+  it('ずっと503なら、分かりやすい文言つきの503を返す', async () => {
+    BUSY_RETRY.waitMs = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('{}', { status: 503 }));
+    const res = await handleApi(req('/api/gemini', 'abc', body), env);
+    expect(res.status).toBe(503);
+    expect(((await res.json()) as { error: string }).error).toContain('混み合っています');
   });
 });

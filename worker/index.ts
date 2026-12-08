@@ -13,6 +13,8 @@ export interface Env {
 }
 
 export const MODELS = ['gemini-3.5-flash-lite', 'gemini-3.8-flash'];
+// 混雑(503)で全モデルが断られたときの、待ってもう一巡する回数と待ち時間(テストでは待ち時間を0にする)
+export const BUSY_RETRY = { rounds: 2, waitMs: 1500 };
 export const MODEL_TIMEOUT_MS = 25_000;
 export const MAX_PROMPT_CHARS = 20_000;
 const RETRY_STATUSES = [404, 503, 504, 524];
@@ -83,25 +85,35 @@ export async function callGemini(request: Request, env: Env): Promise<Response> 
         ...(model === 'gemini-3.8-flash' ? { thinkingConfig: { thinkingLevel: 'low' } } : {}),
       },
     });
-  // 404(廃止)・503/504/524(混雑・時間切れ)・通信の時間切れのときは、次のモデルを試す(全部だめなら最後のエラーを返す)。
+  // 404(廃止)・503/504/524(混雑・時間切れ)・通信の時間切れのときは、次のモデルを試す。
+  // 混雑(503)で全モデルが断られたら、少し待ってもう一巡する(全部だめなら最後のエラーを返す)。
   let res: Response | null = null;
   let lastError = '';
-  for (const model of MODELS) {
-    try {
-      res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY },
-        body: payloadFor(model),
-        signal: AbortSignal.timeout(MODEL_TIMEOUT_MS),
-      });
-    } catch (e) {
-      res = null;
-      lastError = `${model}: ${e instanceof Error ? e.name : '通信エラー'}(時間切れ)`;
-      continue;
+  for (let round = 0; round < BUSY_RETRY.rounds; round++) {
+    if (round > 0) await new Promise((r) => setTimeout(r, BUSY_RETRY.waitMs));
+    let sawBusy = false;
+    for (const model of MODELS) {
+      try {
+        res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY },
+          body: payloadFor(model),
+          signal: AbortSignal.timeout(MODEL_TIMEOUT_MS),
+        });
+      } catch (e) {
+        res = null;
+        lastError = `${model}: ${e instanceof Error ? e.name : '通信エラー'}(時間切れ)`;
+        continue;
+      }
+      if (res.status === 503) sawBusy = true;
+      if (!RETRY_STATUSES.includes(res.status)) break;
     }
-    if (!RETRY_STATUSES.includes(res.status)) break;
+    // 成功・503以外のエラー・時間切れだけのときは、もう一巡しない(時間がかかりすぎるため)
+    if (!sawBusy || !res || !RETRY_STATUSES.includes(res.status)) break;
   }
   if (!res) return json({ error: 'Gemini が時間内に答えませんでした', detail: lastError }, 504);
+  if (res.status === 503) return json({ error: 'AI（Gemini）が混み合っています。少し待って、もう一度試してください', detail: (await res.text()).slice(0, 500) }, 503);
+  if (res.status === 429) return json({ error: 'AI（Gemini）の無料枠の上限に達しました。しばらく待ってから、もう一度試してください', detail: (await res.text()).slice(0, 500) }, 429);
   if (!res.ok) return json({ error: `Gemini がエラーを返しました (${res.status})`, detail: (await res.text()).slice(0, 500) }, 502);
   const data = (await res.json()) as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
   const text = data.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('') ?? '';
