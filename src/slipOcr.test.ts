@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   CONTROL_COLUMNS, checkHours, checkSlip, controlRows, dayNightOf, matchName, normalizeDate, normalizeTime,
-  emptyOcrSlip, ocrToSlipData, parseOcrText, slipDataToOcr, splitByIssuer, toCsv, toTsv, type OcrSlip,
+  emptyOcrSlip, ocrToSlipData, parseOcrText, slipDataToOcr, splitByIssuer, toCsv, toTsv, searchSlips, listRows, type ArchivedSlip, type OcrSlip,
 } from './slipOcr';
 
 const slip = (p: Partial<OcrSlip> = {}): OcrSlip => ({
@@ -143,5 +143,36 @@ describe('伝票一覧との変換', () => {
   });
   it('手入力用の空の伝票は作業員の空行を1つ持つ', () => {
     expect(emptyOcrSlip('GLS').workers).toEqual([{ name: '', task: '' }]);
+  });
+});
+
+describe('記録の検索', () => {
+  const arc = (p: Partial<ArchivedSlip>): ArchivedSlip => ({ ...slip(), aid: 'a', fileName: 'x.jpg', savedAt: 0, ...p });
+  const list = [
+    arc({ aid: '1', date: '2026-11-09', customer: '(株)テスト建設' }),
+    arc({ aid: '2', date: '2026-12-02', customer: 'ＡＢＣ道路', workers: [{ name: '佐藤　一郎', task: '' }] }),
+    arc({ aid: '3', date: '', customer: 'ＡＢＣ道路', workers: [] }),
+  ];
+  const q = { from: '', to: '', customer: '', worker: '' };
+
+  it('条件なしなら全部(隊員がいなければ1行)', () => {
+    expect(searchSlips(list, q)).toHaveLength(2 + 1 + 1);
+  });
+  it('年月日で絞る(日付がない伝票は、日付で絞るとき除く)', () => {
+    expect(searchSlips(list, { ...q, from: '2026-12-01', to: '2026-12-31' }).map((r) => r.slip.aid)).toEqual(['2']);
+    expect(searchSlips(list, { ...q, to: '2026-11-30' }).map((r) => r.slip.aid)).toEqual(['1', '1']);
+  });
+  it('元請は全角半角・大文字小文字を無視して部分一致', () => {
+    expect(searchSlips(list, { ...q, customer: 'abc' }).map((r) => r.slip.aid)).toEqual(['2', '3']);
+  });
+  it('隊員は空白の違いを無視し、その人の行だけを返す', () => {
+    const r = searchSlips(list, { ...q, worker: '山田太郎' });
+    expect(r.map((x) => x.worker)).toEqual(['山田 太郎']);
+    expect(searchSlips(list, { ...q, worker: '佐藤 一郎' })).toHaveLength(1);
+    expect(searchSlips(list, { ...q, worker: '存在しない' })).toHaveLength(0);
+  });
+  it('一覧の行は、作業員ごとに1行(名前なしは1行)', () => {
+    expect(listRows([slip()])).toHaveLength(2);
+    expect(listRows([slip({ workers: [] })])).toHaveLength(1);
   });
 });

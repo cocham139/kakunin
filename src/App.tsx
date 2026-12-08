@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { OcrError, checkPasscode, getPasscode, readSlipPhoto, readSlipText, setPasscode } from './slipClient';
-import { checkSlip, dayNightOf, emptyOcrSlip, toCsv, type OcrSlip, type SlipIssuer } from './slipOcr';
+import { LIST_COLUMNS, checkSlip, dayNightOf, emptyOcrSlip, listRows, toCsv, type OcrSlip, type SlipIssuer } from './slipOcr';
 import Outputs from './Outputs';
-import { clearAll, deleteFile, loadAll, putFile, saveMeta } from './store';
+import { archiveDelete, archivePut, clearAll, deleteFile, loadAll, putFile, saveMeta } from './store';
+import History from './History';
 
 // 伝票(写真・LINEの文字・手入力)を読み取り、確認・修正して、管制表用 / 一覧用の CSV・コピーで出す単体アプリ。
 // 途中経過は、この端末のブラウザの中に自動で残す(サーバーには送らない)。更新・閉じても続きから再開できる。
 
-type DraftSlip = OcrSlip & { uid: number };
+type DraftSlip = OcrSlip & { uid: number; aid?: string };
 
 interface Item {
   id: number;
@@ -29,6 +30,7 @@ interface Job {
 const GAP_MS = 3100; // 読み取りを始める間隔(無料枠の1分20回に収まる)
 const CONCURRENCY = 3; // 同時に読み取る数(1枚ずつより速い。始める間隔は上のまま)
 const MAX_FILES_PER_ADD = 50; // 1回に入れられる写真の上限
+const newAid = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const ISSUER_LABEL: Record<SlipIssuer, string> = { GLS: 'GLS', SMC: 'SMC', other: 'それ以外(管制表に入れない)' };
 const KIND_LABEL = { photo: '写真', text: 'テキスト', manual: '手入力' } as const;
@@ -83,6 +85,7 @@ function Reader({ onLogout }: { onLogout: () => void }) {
   const [dragging, setDragging] = useState(false);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [text, setText] = useState('');
+  const [view, setView] = useState<'work' | 'history'>('work');
   const [manualIssuer, setManualIssuer] = useState<SlipIssuer>('GLS');
   const zoomWin = useRef<Window | null>(null);
   const stop = useRef(false);
@@ -95,16 +98,21 @@ function Reader({ onLogout }: { onLogout: () => void }) {
   const patch = (id: number, p: Partial<Item>) => setItems((cur) => cur.map((it) => (it.id === id ? { ...it, ...p } : it)));
   const patchSlip = (uid: number, p: Partial<DraftSlip>) =>
     setItems((cur) => cur.map((it) => ({ ...it, slips: it.slips.map((s) => (s.uid === uid ? { ...s, ...p } : s)) })));
-  const removeSlip = (uid: number) => setItems((cur) => cur.map((it) => ({ ...it, slips: it.slips.filter((s) => s.uid !== uid) })));
+  const removeSlip = (uid: number) => {
+    const aid = items.flatMap((it) => it.slips).find((s) => s.uid === uid)?.aid;
+    if (aid) void archiveDelete([aid]).catch(() => undefined);
+    setItems((cur) => cur.map((it) => ({ ...it, slips: it.slips.filter((s) => s.uid !== uid) })));
+  };
   const removeItem = (id: number) => {
     setItems((cur) => {
       cur.filter((it) => it.id === id && it.url).forEach((it) => URL.revokeObjectURL(it.url));
       return cur.filter((it) => it.id !== id);
     });
     void deleteFile(id).catch(() => undefined);
+    void archiveDelete(items.filter((it) => it.id === id).flatMap((it) => it.slips.map((s) => s.aid ?? ''))).catch(() => undefined);
     queue.current = queue.current.filter((j) => j.id !== id);
   };
-  const draft = (list: OcrSlip[]): DraftSlip[] => list.map((s) => ({ ...s, uid: nextId.current++ }));
+  const draft = (list: OcrSlip[]): DraftSlip[] => list.map((s) => ({ ...s, uid: nextId.current++, aid: newAid() }));
 
   // 読み取りの順番待ち。途中で追加されても、そのまま続けて読む。
   const drain = async () => {
@@ -173,7 +181,7 @@ function Reader({ onLogout }: { onLogout: () => void }) {
     loadAll<Omit<Item, 'url' | 'file'>>()
       .then(({ items: saved, files }) => {
         const list: Item[] = saved
-          .map((it) => ({ ...it, file: files.get(it.id), url: files.get(it.id) ? URL.createObjectURL(files.get(it.id)!) : '' }))
+          .map((it) => ({ ...it, slips: it.slips.map((s) => ({ ...s, aid: s.aid ?? newAid() })), file: files.get(it.id), url: files.get(it.id) ? URL.createObjectURL(files.get(it.id)!) : '' }))
           // 写真が見つからない読み取り前の項目は、読めないので外す
           .filter((it) => it.kind !== 'photo' || it.file || it.status === 'done');
         if (list.length > 0) {
@@ -202,6 +210,14 @@ function Reader({ onLogout }: { onLogout: () => void }) {
     if (!loaded) return;
     const t = setTimeout(() => {
       saveMeta(items.map(({ url: _u, file: _f, ...rest }) => rest)).catch(() => setNotice('この端末への保存に失敗しました。更新すると途中経過が消えるかもしれません。'));
+      // 読み取り・修正した伝票は、検索用の記録にも残す(中身のない空の伝票は除く)
+      const now = Date.now();
+      const records = items.flatMap((it) =>
+        it.slips
+          .filter((s) => s.aid && (s.customer || s.work || s.workers.some((w) => w.name.trim())))
+          .map(({ uid: _uid, aid, ...rest }) => ({ ...rest, aid: aid!, fileName: it.fileName, savedAt: now })),
+      );
+      archivePut(records).catch(() => setNotice('記録(検索用)の保存に失敗しました。'));
     }, 400);
     return () => clearTimeout(t);
   }, [items, loaded]);
@@ -255,13 +271,8 @@ function Reader({ onLogout }: { onLogout: () => void }) {
 
   // 一覧形式の CSV(1行=1人。管制表用とは別に、控えとして残す用)
   const downloadAll = () => {
-    const head = ['日付', '発行元', '元請(お客様)', '工事名', '場所', '業務内容', '開始', '終了', '休憩h', '実働h', '残業h', '伝票No.', '作業員', '備考'];
-    const rows = allSlips.flatMap((s) => {
-      const names = s.workers.filter((w) => w.name.trim());
-      return (names.length ? names : [{ name: '', task: '' }]).map((w) => [
-        s.date, s.issuer, s.customer, s.work, s.place, w.task || s.duty, s.startTime, s.endTime, s.breakHours, s.actualHours, s.overtimeHours, s.slipNo, w.name, s.remarks,
-      ]);
-    });
+    const rows = listRows(allSlips);
+    const head = LIST_COLUMNS;
     const url = URL.createObjectURL(new Blob([toCsv(rows, head)], { type: 'text/csv;charset=utf-8' }));
     const a = document.createElement('a');
     a.href = url;
@@ -334,12 +345,15 @@ function Reader({ onLogout }: { onLogout: () => void }) {
       <header className="head">
         <h1>KAKUNIN</h1>
         <div className="head-btns">
-          {items.length > 0 && <button className="btn-secondary" onClick={resetAll}>🗑 全部消して最初から</button>}
+          <button className="btn-secondary" onClick={() => setView(view === 'work' ? 'history' : 'work')}>{view === 'work' ? '📚 記録を検索' : '← 作業に戻る'}</button>
+          {view === 'work' && items.length > 0 && <button className="btn-secondary" onClick={resetAll}>🗑 全部消して最初から</button>}
           <button className="btn-secondary" onClick={onLogout}>合言葉を入れ直す</button>
         </div>
       </header>
+      {view === 'history' && <History />}
+      <div hidden={view === 'history'}>
       <p className="hint">
-        写真を入れる・文字を貼る・手で打つのどれでも、確認・修正して、管制表用や一覧のCSVにできます。途中経過はこの端末のブラウザに自動で残り、更新しても続きから再開できます(サーバーには送りません。共用のパソコンでは、使い終わったら「全部消して最初から」を押してください)。
+        写真を入れる・文字を貼る・手で打つのどれでも、確認・修正して、管制表用や一覧のCSVにできます。途中経過と、読み取った伝票の記録は、この端末のブラウザに自動で残ります(サーバーには送りません)。更新しても続きから再開でき、「📚 記録を検索」で年月日・元請・隊員から探せます。共用のパソコンでは、使い終わったら記録も消してください。
         <strong> AI の読み取りは間違うことがあります。</strong>必ず写真と見比べて直してください(黄色の表示は要確認です)。
       </p>
       <div className="drop">
@@ -497,6 +511,7 @@ function Reader({ onLogout }: { onLogout: () => void }) {
           <Outputs slips={allSlips} unsetLabel="GLS・SMC 以外の" />
         </footer>
       )}
+      </div>
     </div>
   );
 }

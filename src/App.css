@@ -44,3 +44,10 @@
   .field.small { flex: 1 1 90px; }
   button, input, select { min-height: 44px; }
 }
+.history h2 { margin: 12px 0 4px; font-size: 18px; }
+.history .search { margin: 8px 0; }
+.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; }
+.history table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.history th, .history td { padding: 6px 8px; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }
+.history td:nth-child(4), .history td:nth-child(3) { white-space: normal; min-width: 120px; }
+.th-btn { border: 0; background: none; font: inherit; font-weight: 600; cursor: pointer; padding: 0; min-height: 0 !important; }

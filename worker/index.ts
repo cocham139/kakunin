@@ -38,7 +38,9 @@ function safeEqual(a: string, b: string): boolean {
 export function checkPasscode(request: Request, env: Pick<Env, 'APP_PASSCODE'>): AuthResult {
   if (!env.APP_PASSCODE) return { ok: false, status: 500, error: 'APP_PASSCODE(合言葉)が未登録です' };
   const given = request.headers.get('x-passcode') ?? '';
-  if (!safeEqual(given, env.APP_PASSCODE)) return { ok: false, status: 401, error: '合言葉が違います' };
+  // APP_PASSCODE はカンマ区切りで複数登録できる(人ごとに合言葉を分けて、1人だけ止められる)
+  const ok = env.APP_PASSCODE.split(',').map((p) => p.trim()).filter(Boolean).reduce((acc, p) => safeEqual(given, p) || acc, false);
+  if (!ok || !given) return { ok: false, status: 401, error: '合言葉が違います' };
   return { ok: true };
 }
 

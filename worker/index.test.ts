@@ -11,6 +11,13 @@ describe('合言葉', () => {
     expect(checkPasscode(req('/api/x'), { APP_PASSCODE: 'abc' })).toMatchObject({ ok: false, status: 401 });
     expect(checkPasscode(req('/api/x', 'abc'), {})).toMatchObject({ ok: false, status: 500 });
   });
+  it('カンマ区切りで複数の合言葉を登録できる(空の合言葉は通さない)', () => {
+    const env = { APP_PASSCODE: 'aaa, bbb ,ccc' };
+    expect(checkPasscode(req('/api/x', 'bbb'), env).ok).toBe(true);
+    expect(checkPasscode(req('/api/x', 'ccc'), env).ok).toBe(true);
+    expect(checkPasscode(req('/api/x', 'ddd'), env)).toMatchObject({ ok: false, status: 401 });
+    expect(checkPasscode(req('/api/x', ''), { APP_PASSCODE: 'aaa,' })).toMatchObject({ ok: false, status: 401 });
+  });
 });
 
 describe('handleApi', () => {

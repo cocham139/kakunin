@@ -300,3 +300,61 @@ const csvCell = (c: string) => (/[",\r\n]/.test(c) ? `"${c.replace(/"/g, '""')}"
 export function toCsv(rows: string[][], header: readonly string[] = CONTROL_COLUMNS): string {
   return '﻿' + [header, ...rows].map((r) => r.map(csvCell).join(',')).join('\r\n') + '\r\n';
 }
+
+// ---- 記録の検索(この端末に残した伝票を、年月日・元請・隊員で探す) ----
+
+// 端末に残す伝票1枚。aid は、更新しても変わらない固有の印。
+export interface ArchivedSlip extends OcrSlip {
+  aid: string;
+  fileName: string;
+  savedAt: number;
+}
+
+export interface SlipQuery {
+  from: string; // YYYY-MM-DD(空なら下限なし)
+  to: string; // YYYY-MM-DD(空なら上限なし)
+  customer: string; // 元請(お客様)名の一部
+  worker: string; // 隊員名の一部
+}
+
+// 検索用にそろえる(全角半角・大文字小文字・空白の違いを無視する)
+export const normalizeForSearch = (s: string) => s.normalize('NFKC').replace(/\s+/g, '').toLowerCase();
+
+export interface HistoryRow {
+  slip: ArchivedSlip;
+  worker: string;
+  task: string;
+}
+
+// 1行=1人。隊員で探しているときは、その隊員の行だけを返す。
+export function searchSlips(list: ArchivedSlip[], q: SlipQuery): HistoryRow[] {
+  const c = normalizeForSearch(q.customer);
+  const w = normalizeForSearch(q.worker);
+  const rows: HistoryRow[] = [];
+  for (const slip of list) {
+    if ((q.from || q.to) && !slip.date) continue;
+    if (q.from && slip.date < q.from) continue;
+    if (q.to && slip.date > q.to) continue;
+    if (c && !normalizeForSearch(slip.customer).includes(c)) continue;
+    const names = slip.workers.filter((x) => x.name.trim());
+    const hit = w ? names.filter((x) => normalizeForSearch(x.name).includes(w)) : names;
+    if (w && hit.length === 0) continue;
+    if (hit.length === 0) rows.push({ slip, worker: '', task: slip.duty });
+    else hit.forEach((x) => rows.push({ slip, worker: x.name, task: x.task || slip.duty }));
+  }
+  return rows;
+}
+
+// 一覧(控え用)の CSV。1行=1人。
+export const LIST_COLUMNS = ['日付', '発行元', '元請(お客様)', '工事名', '場所', '業務内容', '開始', '終了', '休憩h', '実働h', '残業h', '伝票No.', '作業員', '備考'] as const;
+
+export const listRow = (s: OcrSlip, worker: string, task: string): string[] => [
+  s.date, s.issuer, s.customer, s.work, s.place, task, s.startTime, s.endTime, s.breakHours, s.actualHours, s.overtimeHours, s.slipNo, worker, s.remarks,
+];
+
+export function listRows(slips: OcrSlip[]): string[][] {
+  return slips.flatMap((s) => {
+    const names = s.workers.filter((w) => w.name.trim());
+    return (names.length ? names : [{ name: '', task: '' }]).map((w) => listRow(s, w.name, w.task || s.duty));
+  });
+}
