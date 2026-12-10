@@ -4,6 +4,7 @@ import { LIST_COLUMNS, checkSlip, dayNightOf, emptyOcrSlip, listRows, toCsv, typ
 import Outputs from './Outputs';
 import { archiveDelete, archivePut, clearAll, deleteFile, loadAll, putFile, saveMeta } from './store';
 import History from './History';
+import ActivityLog from './ActivityLog';
 
 // 伝票(写真・LINEの文字・手入力)を読み取り、確認・修正して、管制表用 / 一覧用の CSV・コピーで出す単体アプリ。
 // 途中経過は、この端末のブラウザの中に自動で残す(サーバーには送らない)。更新・閉じても続きから再開できる。
@@ -35,7 +36,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const ISSUER_LABEL: Record<SlipIssuer, string> = { GLS: 'GLS', SMC: 'SMC', other: 'それ以外(管制表に入れない)' };
 const KIND_LABEL = { photo: '写真', text: 'テキスト', manual: '手入力' } as const;
 
-function PasscodeGate({ onOk }: { onOk: () => void }) {
+function PasscodeGate({ onOk }: { onOk: (who: string) => void }) {
   const [pass, setPass] = useState('');
   const [msg, setMsg] = useState('');
   const [busy, setBusy] = useState(false);
@@ -47,7 +48,7 @@ function PasscodeGate({ onOk }: { onOk: () => void }) {
       if (!r) setMsg('合言葉が違います。');
       else {
         setPasscode(pass);
-        onOk();
+        onOk(r.who ?? '');
       }
     } catch (e) {
       setMsg(e instanceof Error ? e.message : String(e));
@@ -67,25 +68,26 @@ function PasscodeGate({ onOk }: { onOk: () => void }) {
 
 export default function App() {
   const [authed, setAuthed] = useState(false);
+  const [who, setWho] = useState(''); // 更新履歴に出る自分の表示名(人1 など)
   const [checking, setChecking] = useState(true);
   useEffect(() => {
     const saved = getPasscode();
     if (!saved) { setChecking(false); return; }
-    checkPasscode(saved).then((r) => setAuthed(Boolean(r)), () => setAuthed(false)).finally(() => setChecking(false));
+    checkPasscode(saved).then((r) => { setAuthed(Boolean(r)); setWho(r?.who ?? ''); }, () => setAuthed(false)).finally(() => setChecking(false));
   }, []);
   if (checking) return <div className="gate">確認中...</div>;
-  if (!authed) return <PasscodeGate onOk={() => setAuthed(true)} />;
-  return <Reader onLogout={() => { setPasscode(''); setAuthed(false); }} />;
+  if (!authed) return <PasscodeGate onOk={(w) => { setWho(w); setAuthed(true); }} />;
+  return <Reader who={who} onLogout={() => { setPasscode(''); setAuthed(false); setWho(''); }} />;
 }
 
-function Reader({ onLogout }: { onLogout: () => void }) {
+function Reader({ who, onLogout }: { who: string; onLogout: () => void }) {
   const [items, setItems] = useState<Item[]>([]);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [dragging, setDragging] = useState(false);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [text, setText] = useState('');
-  const [view, setView] = useState<'work' | 'history'>('work');
+  const [view, setView] = useState<'work' | 'history' | 'log'>('work');
   const [manualIssuer, setManualIssuer] = useState<SlipIssuer>('GLS');
   const zoomWin = useRef<Window | null>(null);
   const stop = useRef(false);
@@ -345,13 +347,22 @@ function Reader({ onLogout }: { onLogout: () => void }) {
       <header className="head">
         <h1>KAKUNIN</h1>
         <div className="head-btns">
-          <button className="btn-secondary" onClick={() => setView(view === 'work' ? 'history' : 'work')}>{view === 'work' ? '📚 記録を検索' : '← 作業に戻る'}</button>
+          {who && <span className="me" title="更新履歴には、この名前で出ます">{who}</span>}
+          {view === 'work' ? (
+            <>
+              <button className="btn-secondary" onClick={() => setView('history')}>📚 記録を検索</button>
+              <button className="btn-secondary" onClick={() => setView('log')}>🕘 更新履歴</button>
+            </>
+          ) : (
+            <button className="btn-secondary" onClick={() => setView('work')}>← 作業に戻る</button>
+          )}
           {view === 'work' && items.length > 0 && <button className="btn-secondary" onClick={resetAll}>🗑 全部消して最初から</button>}
           <button className="btn-secondary" onClick={onLogout}>合言葉を入れ直す</button>
         </div>
       </header>
       {view === 'history' && <History />}
-      <div hidden={view === 'history'}>
+      {view === 'log' && <ActivityLog me={who} onUnauthorized={onLogout} />}
+      <div hidden={view !== 'work'}>
       <p className="hint">
         写真を入れる・文字を貼る・手で打つのどれでも、確認・修正して、管制表用や一覧のCSVにできます。途中経過と、読み取った伝票の記録は、この端末のブラウザに自動で残ります(サーバーには送りません)。更新しても続きから再開でき、「📚 記録を検索」で年月日・元請・隊員から探せます。共用のパソコンでは、使い終わったら記録も消してください。
         <strong> AI の読み取りは間違うことがあります。</strong>必ず写真と見比べて直してください(黄色の表示は要確認です)。

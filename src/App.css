@@ -51,3 +51,5 @@
 .history th, .history td { padding: 6px 8px; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }
 .history td:nth-child(4), .history td:nth-child(3) { white-space: normal; min-width: 120px; }
 .th-btn { border: 0; background: none; font: inherit; font-weight: 600; cursor: pointer; padding: 0; min-height: 0 !important; }
+.head-btns { align-items: center; }
+.me { padding: 2px 10px; border: 1px solid var(--border); border-radius: 999px; font-size: 13px; color: var(--muted); background: var(--surface); }

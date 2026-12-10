@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { BUSY_RETRY, MODELS, checkPasscode, handleApi } from './index';
+import { BUSY_RETRY, MODELS, checkPasscode, handleApi } from './api';
 
 const req = (path: string, pass?: string, body?: unknown) =>
   new Request(`http://x${path}`, { method: 'POST', headers: { ...(pass !== undefined ? { 'x-passcode': pass } : {}), 'content-type': 'application/json' }, body: JSON.stringify(body ?? {}) });
 
 describe('合言葉', () => {
   it('合っていれば通り、違う・無いは401、未設定は500', () => {
-    expect(checkPasscode(req('/api/x', 'abc'), { APP_PASSCODE: 'abc' }).ok).toBe(true);
+    expect(checkPasscode(req('/api/x', 'abc'), { APP_PASSCODE: 'abc' })).toEqual({ ok: true, who: '人1' });
     expect(checkPasscode(req('/api/x', 'abd'), { APP_PASSCODE: 'abc' })).toMatchObject({ ok: false, status: 401 });
     expect(checkPasscode(req('/api/x'), { APP_PASSCODE: 'abc' })).toMatchObject({ ok: false, status: 401 });
     expect(checkPasscode(req('/api/x', 'abc'), {})).toMatchObject({ ok: false, status: 500 });

@@ -40,11 +40,41 @@ export async function compressImage(file: File, maxSize = 1600, quality = 0.85):
 }
 
 // 合言葉の確認。通れば true、違えば false。サーバーに届かなければ例外。
-export async function checkPasscode(pass: string): Promise<{ keySet: boolean } | null> {
+// 通ったときの who は「人1」などの表示名(更新履歴に出る名前)。
+export async function checkPasscode(pass: string): Promise<{ keySet: boolean; who?: string } | null> {
   const res = await fetch('/api/check', { method: 'POST', headers: { 'x-passcode': pass } });
   if (res.status === 401) return null;
   if (!res.ok) throw new OcrError(`サーバーの状態を確認できません(${res.status})`, res.status);
-  return (await res.json()) as { keySet: boolean };
+  return (await res.json()) as { keySet: boolean; who?: string };
+}
+
+export interface LogRow {
+  at: number;
+  who: string;
+  action: string;
+  detail: string;
+}
+export interface LogResult {
+  rows: LogRow[];
+  more: boolean;
+  people: string[];
+  keepDays: number;
+}
+
+// 更新履歴(全員分)を、表示名・期間(日本時間の日付)で絞って受け取る。新しい順。
+export async function fetchLogs(filter: { who?: string; from?: string; to?: string }): Promise<LogResult> {
+  const q = new URLSearchParams(Object.entries(filter).filter(([, v]) => v) as [string, string][]);
+  let res: Response;
+  try {
+    res = await fetch(`/api/log?${q}`, { headers: { 'x-passcode': getPasscode() } });
+  } catch {
+    throw new OcrError('通信できませんでした');
+  }
+  if (!res.ok) {
+    const body = (await res.json().catch(() => null)) as { error?: string } | null;
+    throw new OcrError(body?.error ?? `更新履歴を読めませんでした(${res.status})`, res.status);
+  }
+  return (await res.json()) as LogResult;
 }
 
 export async function readSlipPhoto(file: File): Promise<OcrSlip[]> {

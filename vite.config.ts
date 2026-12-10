@@ -1,6 +1,6 @@
 import react from '@vitejs/plugin-react'
 import { defineConfig, loadEnv, type Plugin } from 'vite'
-import { handleApi, type Env } from './worker/index.ts'
+import { handleApi, type Env } from './worker/api.ts'
 
 // 開発中(npm run dev)だけ、本番と同じ /api を Vite の中で動かす。キーは .dev.vars か .env.local から読む。
 function devApi(env: Record<string, string>): Plugin {
